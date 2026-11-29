@@ -37,6 +37,7 @@
   - `--include-status 200,301` keeps only results with those HTTP status codes (DNS-only rows are dropped, since they carry no code), applied after dedupe — ideal for pipelines that only care about 200s; cannot be combined with `--exclude-status`
   - `--exclude-ip 203.0.113.0/24` hides results whose resolved IPs fall in the given ranges — ideal for cutting CDN-blanketed noise from pipelines
   - `--exclude-cname '*.cloudfront.net'` hides results whose CNAME alias matches the glob (repeatable), applied after dedupe — ideal for cutting known CDN/alias noise from pipelines
+  - `--exclude-title '*parked*'` hides results whose recorded HTML `<title>` matches the glob (repeatable), applied after dedupe — ideal for cutting parking-page noise from pipelines; requires `--titles`, and rows with no recorded title are never dropped
   - `--max-results 50` caps the rendered rows after dedupe/sort and notes how many were hidden — ideal for keeping huge scans readable; the hidden count is logged and recorded in the JSON `stats` block
   - `--no-wildcard-check` skips the wildcard-detection probes entirely for targets already known to be non-wildcard
   - `--titles` records each live host's HTML `<title>` in a new results column (one extra GET per live row, blank on any failure) — handy for telling lookalike subdomains apart at a glance
@@ -211,7 +212,7 @@ All unique subdomains found are combined.
 ### 3. Active Brute-Forcing
 Each word from the wordlist is prefixed to the domain (`api.example.com`), resolved via DNS, and checked against the wildcard IP set. Subdomains found this way that were also found passively are tagged as source **Both**; otherwise **Passive** or **Brute**.
 
-On noisy targets, `--exclude-sub PATTERN` (repeatable) skips brute-force candidates matching the glob — e.g. `--exclude-sub '*.blog.*'` drops everything under any `blog` subdomain before any DNS query is made. Patterns are matched against the full candidate name, case-insensitively; an invalid (empty) pattern fails fast with exit code 2. The flag applies to brute-force only, not passive candidates. For noise that only shows up after validation, `--exclude-cname GLOB` (repeatable) drops result rows whose CNAME alias matches the glob — e.g. `--exclude-cname '*.cloudfront.net'` hides every row aliased under CloudFront — applied after dedupe, so merged rows are matched on their final alias; rows with no alias are never dropped, and an invalid (empty) pattern fails fast with exit code 2.
+On noisy targets, `--exclude-sub PATTERN` (repeatable) skips brute-force candidates matching the glob — e.g. `--exclude-sub '*.blog.*'` drops everything under any `blog` subdomain before any DNS query is made. Patterns are matched against the full candidate name, case-insensitively; an invalid (empty) pattern fails fast with exit code 2. The flag applies to brute-force only, not passive candidates. For noise that only shows up after validation, `--exclude-cname GLOB` (repeatable) drops result rows whose CNAME alias matches the glob — e.g. `--exclude-cname '*.cloudfront.net'` hides every row aliased under CloudFront — applied after dedupe, so merged rows are matched on their final alias; rows with no alias are never dropped, and an invalid (empty) pattern fails fast with exit code 2. The same shape applies to page titles: `--exclude-title GLOB` (repeatable, requires `--titles`) drops rows whose recorded `<title>` matches the glob — e.g. `--exclude-title '*parked*'` hides parking pages — and rows with no recorded title are never dropped.
 
 Case-variant duplicates in the wordlist (e.g. `Admin` and `admin`, common in wordlists merged from several sources) are collapsed to a single candidate before any DNS query is made — DNS is case-insensitive, so probing both would waste queries. The dropped count is logged.
 
@@ -294,6 +295,7 @@ enumeration control:
                        Keep only results whose HTTP status is in the comma-separated list (e.g. "200,301"); DNS-only rows are dropped; cannot be combined with --exclude-status
   --exclude-ip IPS     Hide results with a resolved IP in the comma-separated IP/CIDR list (e.g. "203.0.113.0/24")
   --exclude-cname GLOB Hide results whose CNAME alias matches the glob (e.g. "*.cloudfront.net"); repeatable, applied after dedupe
+  --exclude-title GLOB Hide results whose recorded HTML title matches the glob (e.g. "*parked*"); repeatable, applied after dedupe; requires --titles
   --max-results N      Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block
   --no-wildcard-check  Skip wildcard detection entirely (for targets already known to be non-wildcard)
   --wildcard-ips IPS   Use these comma-separated wildcard IPs for filtering (e.g. "203.0.113.7,198.51.100.42") instead of running the detection probes; cannot be combined with --no-wildcard-check

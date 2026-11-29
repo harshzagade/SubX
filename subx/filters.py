@@ -54,3 +54,20 @@ def excluded_cname(alias, compiled):
         return False
     candidate = alias.lower()
     return any(rx.match(candidate) is not None for rx in compiled)
+
+
+def excluded_title(title, compiled):
+    """Return True when a result's recorded HTML ``<title>`` matches
+    any compiled exclude pattern.
+
+    The title is matched in full (e.g. ``*parked*`` hides every row
+    whose page title mentions parking), case-insensitively like the
+    other glob filters. Rows with no recorded title (``None`` or
+    ``""`` -- DNS-only rows, or a title fetch that failed) are never
+    excluded -- there is nothing to match -- and an empty pattern
+    list excludes nothing.
+    """
+    if not title:
+        return False
+    candidate = title.lower()
+    return any(rx.match(candidate) is not None for rx in compiled)

@@ -14,7 +14,7 @@ one clean, ordered list.
 import ipaddress
 import json
 
-from .filters import excluded_cname
+from .filters import excluded_cname, excluded_title
 
 
 def load_resumed_results(path):
@@ -342,6 +342,30 @@ def filter_excluded_cname_results(results, compiled):
     """
     return [row for row in results
             if not excluded_cname(row[4], compiled)]
+
+
+def filter_excluded_title_results(results, compiled, titles):
+    """Drop rows whose recorded HTML title matches any compiled glob.
+
+    Used by ``--exclude-title``: hides e.g. parking-page titles the
+    way ``--exclude-cname`` hides CDN/alias noise. Run after
+    ``dedupe_results``/``sort_results`` like the other display
+    filters, and rows with no recorded title are never dropped --
+    there is nothing to match. ``titles`` maps subdomain to its
+    recorded title; the lookup tries the row's subdomain first and
+    then its normalized form, since ``--resume`` seeds titles under
+    normalized names.
+    """
+    titles = titles or {}
+
+    def _title_for(row):
+        title = titles.get(row[0])
+        if title is None:
+            title = titles.get(normalize_subdomain(row[0]))
+        return title
+
+    return [row for row in results
+            if not excluded_title(_title_for(row), compiled)]
 
 
 def parse_wildcard_ips(value):

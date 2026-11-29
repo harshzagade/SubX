@@ -26,7 +26,8 @@ from .results import (dedupe_results, sort_results, filter_live_results,
                       parse_include_statuses, filter_included_statuses,
                       parse_exclude_ip_networks, filter_excluded_ip_results,
                       parse_wildcard_ips,
-                      filter_excluded_cname_results)
+                      filter_excluded_cname_results,
+                      filter_excluded_title_results)
 from .takeover import takeover_hint
 from .utils import setup_logging, LOGO, console, RichHelpCommand
 import urllib3
@@ -49,6 +50,7 @@ def render_results(console, log, results, found_subdomains, validator,
                    exclude_status=None, exclude_ip=None, titles=None,
                    resumed_count=0, final_urls=None, redirect_counts=None,
                    body_hashes=None, exclude_cname=None,
+                   exclude_title=None,
                    include_status=None, max_results=None, phase_timings=None):
     """Display the results table/summary and save the output file.
 
@@ -79,7 +81,11 @@ def render_results(console, log, results, found_subdomains, validator,
     grouped without re-fetching. ``exclude_cname`` is the compiled
     ``--exclude-cname`` glob list; rows whose CNAME alias matches are
     dropped after dedupe (like ``--exclude-status``/``--exclude-ip``),
-    with the hidden count logged. ``include_status`` is the compiled
+    with the hidden count logged. ``exclude_title`` is the compiled
+    ``--exclude-title`` glob list; rows whose recorded HTML title
+    matches are dropped after dedupe (like ``--exclude-cname``), with
+    the hidden count logged -- rows with no recorded title are never
+    dropped. ``include_status`` is the compiled
     ``--include-status`` code set; only rows whose HTTP status is in
     it are kept (DNS-only rows carry no code, so they are dropped),
     with the hidden count logged. ``max_results`` is the
@@ -148,6 +154,15 @@ def render_results(console, log, results, found_subdomains, validator,
             hidden = cname_total - len(results)
             if hidden:
                 log.info(f"[dim]--exclude-cname: hid {hidden} row(s) with an excluded CNAME alias; "
+                         f"showing {len(results)}.[/dim]")
+
+        if exclude_title:
+            title_total = len(results)
+            results = filter_excluded_title_results(
+                results, exclude_title, titles or {})
+            hidden = title_total - len(results)
+            if hidden:
+                log.info(f"[dim]--exclude-title: hid {hidden} row(s) with an excluded title; "
                          f"showing {len(results)}.[/dim]")
 
         # Row cap: applied last, after dedupe/sort and the other
@@ -381,6 +396,8 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Comma-separated IPs/CIDR ranges to hide from results (e.g. "203.0.113.0/24"); applied after dedupe.')
 @click.option('--exclude-cname', multiple=True,
               help='Glob pattern to hide results whose CNAME alias matches it (e.g. "*.cloudfront.net"); repeatable, applied after dedupe.')
+@click.option('--exclude-title', multiple=True,
+              help='Glob pattern to hide results whose recorded HTML title matches it (e.g. "*parked*"); repeatable, applied after dedupe; requires --titles.')
 @click.option('--max-results', type=click.IntRange(min=1), default=None,
               help='Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block, so huge scans stay readable.')
 @click.option('--no-wildcard-check', is_flag=True,
@@ -397,7 +414,7 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record the HTML <title> of each live host in a new results column (one extra GET per live row).')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -464,6 +481,21 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                                                    name="exclude-cname")
         except ValueError as e:
             console.print(f"[bold red]Invalid --exclude-cname:[/bold red] {e}")
+            sys.exit(2)
+
+    if exclude_title:
+        # Titles only exist when --titles records them; filtering on
+        # them without that flag would silently hide nothing (every
+        # row is title-less), so the combination fails fast instead.
+        if not fetch_titles:
+            console.print("[bold red]--exclude-title requires --titles: "
+                          "titles are only recorded when --titles is on.[/bold red]")
+            sys.exit(2)
+        try:
+            exclude_title = parse_exclude_patterns(exclude_title,
+                                                   name="exclude-title")
+        except ValueError as e:
+            console.print(f"[bold red]Invalid --exclude-title:[/bold red] {e}")
             sys.exit(2)
 
     # Normalize the target up front: internationalized names become
@@ -870,6 +902,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        redirect_counts=redirect_counts,
                        body_hashes=body_hashes,
                        exclude_cname=exclude_cname,
+                       exclude_title=exclude_title,
                        include_status=include_status,
                        max_results=max_results,
                        phase_timings=phase_timings)
@@ -898,6 +931,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        redirect_counts=redirect_counts,
                        body_hashes=body_hashes,
                        exclude_cname=exclude_cname,
+                       exclude_title=exclude_title,
                        include_status=include_status,
                        max_results=max_results,
                        phase_timings=phase_timings)
