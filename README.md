@@ -109,6 +109,11 @@ subx example.com -q | httpx -silent
 subx example.com -w /path/to/wordlist.txt
 ```
 
+### Remote wordlist
+```bash
+subx example.com -w https://example.com/wordlist.txt   # fetched over HTTPS (10 MiB cap); a failed fetch exits 2 instead of scanning with an empty list
+```
+
 ### Wordlist from stdin
 ```bash
 assetfinder example.com | subx example.com -w -   # candidates piped in, same normalization as a file
@@ -263,7 +268,7 @@ positional arguments:
   domain                Target domain (e.g., example.com)
 
 scan settings:
-  -w, --wordlist PATH   Path to custom wordlist for brute-forcing ('-' reads from stdin)
+  -w, --wordlist PATH   Path to custom wordlist for brute-forcing ('-' reads from stdin, an https:// URL is fetched with a 10 MiB cap)
   -t, --threads NUM     Number of concurrent threads (default: 10)
   --timeout SEC         DNS resolution timeout in seconds (default: 5.0)
   --http-timeout SEC    Timeout in seconds for each HTTP/HTTPS probe request (default: 3.0)

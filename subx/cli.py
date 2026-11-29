@@ -15,7 +15,9 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeEl
 from .enumerator import Enumerator
 from .validator import Validator, to_ascii_domain
 from .filters import parse_exclude_patterns, excluded_subdomain
-from .wordlist import load_wordlist, load_words_from_lines, dedupe_case_variants, skip_passive_hits
+from .wordlist import (load_wordlist, load_words_from_lines,
+                      load_wordlist_from_url, is_remote_wordlist,
+                      dedupe_case_variants, skip_passive_hits)
 from .results import (dedupe_results, sort_results, filter_live_results,
                       count_statuses, cap_results, format_phase_timings,
                       is_live_status, normalize_subdomain,
@@ -337,7 +339,7 @@ def render_results(console, log, results, found_subdomains, validator,
 @click.command(cls=RichHelpCommand, context_settings=dict(help_option_names=['-h', '--help']))
 @click.version_option(version='0.1.0', prog_name='SubX')
 @click.argument('domain')
-@click.option('--wordlist', '-w', type=click.Path(), help='Path to custom wordlist, or "-" to read candidates from stdin.')
+@click.option('--wordlist', '-w', type=click.Path(), help='Path to custom wordlist, "-" to read candidates from stdin, or an https:// URL to fetch it (10 MiB cap).')
 @click.option('--threads', '-t', default=10, help='Number of threads to use.')
 @click.option('--timeout', type=click.FloatRange(min=0.1), default=5.0, show_default=True,
               help='DNS resolution timeout in seconds (applies to DNS lookups in all phases).')
@@ -643,8 +645,20 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                     # file. Normalization matches load_wordlist, so a
                     # piped list behaves like the same words in a file.
                     words = load_words_from_lines(sys.stdin)
+                elif is_remote_wordlist(wordlist):
+                    # Remote list (e.g. `-w
+                    # https://example.com/wordlist.txt`): fetched over
+                    # HTTP(S) with a 10 MiB cap. A failed fetch fails
+                    # fast with exit 2 -- scanning with an empty or
+                    # half-downloaded list would silently miss
+                    # candidates, unlike a missing local file, which
+                    # only ever meant "no custom list".
+                    words = load_wordlist_from_url(wordlist)
                 else:
                     words = load_wordlist(path)
+            except ValueError as e:
+                console.print(f"[bold red]Invalid --wordlist:[/bold red] {e}")
+                sys.exit(2)
             except Exception as e:
                 log.error(f"[bold red]✗[/bold red] Error reading wordlist: {e}")
                 words = []

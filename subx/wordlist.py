@@ -5,6 +5,37 @@ unit-testable) in environments where the CLI dependencies (click,
 rich) are not installed.
 """
 
+import urllib.error
+import urllib.request
+
+
+#: Maximum size of a remotely fetched wordlist (10 MiB). Public
+#: subdomain lists (e.g. SecLists' top-1M) run to a few megabytes, so
+#: the cap admits realistic lists while bounding how much an
+#: attacker-controlled URL can make a scan download and hold in
+#: memory. Fetches over the cap fail fast instead of truncating
+#: silently -- a half-downloaded list would silently miss candidates.
+DEFAULT_REMOTE_WORDLIST_MAX_BYTES = 10 * 1024 * 1024
+
+#: Timeout in seconds for a remote wordlist fetch.
+DEFAULT_REMOTE_WORDLIST_TIMEOUT = 15.0
+
+
+def is_remote_wordlist(value):
+    """Return True when ``value`` names a wordlist to fetch over HTTP.
+
+    Only ``http://`` and ``https://`` URLs count; anything else
+    (a local path, ``-`` for stdin) is a local wordlist. ``http://``
+    is accepted alongside ``https://`` so local mirrors and test
+    servers work -- the fetched text is only candidate labels, never
+    executed, so transport encryption is a nicety, not a requirement.
+    """
+    if not isinstance(value, str):
+        return False
+    lowered = value.lower()
+    return (lowered.startswith("http://")
+            or lowered.startswith("https://"))
+
 
 def load_words_from_lines(lines):
     """Normalize an iterable of wordlist lines into candidate words.
@@ -26,6 +57,64 @@ def load_wordlist(path):
     """
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         return load_words_from_lines(f)
+
+
+def load_wordlist_from_url(url, timeout=DEFAULT_REMOTE_WORDLIST_TIMEOUT,
+                           max_bytes=DEFAULT_REMOTE_WORDLIST_MAX_BYTES):
+    """Fetch brute-force candidate words from an ``http(s)://`` URL.
+
+    The body is read in chunks and decoded as UTF-8 (replacement
+    characters for bad bytes), then normalized exactly like a local
+    file via ``load_words_from_lines`` -- so a remote list behaves
+    identically to the same words in a file or on stdin.
+
+    Raises ``ValueError`` (never a bare ``URLError``/``HTTPError``)
+    when the fetch fails, the server answers with an error status,
+    or the body exceeds ``max_bytes`` -- the CLI fails fast on those
+    instead of scanning with an empty or half-downloaded wordlist.
+    A declared ``Content-Length`` over the cap is rejected before any
+    body bytes are read; a lying (or absent) length is still caught
+    by the streaming byte count.
+    """
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "SubX (subdomain enumeration)"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            declared = None
+            length = response.headers.get("Content-Length")
+            if length is not None:
+                try:
+                    declared = int(length)
+                except ValueError:
+                    declared = None
+            if declared is not None and declared > max_bytes:
+                raise ValueError(
+                    f"remote wordlist at {url} declares {declared} bytes, "
+                    f"over the {max_bytes}-byte cap")
+            chunks = []
+            total = 0
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(
+                        f"remote wordlist at {url} exceeds the "
+                        f"{max_bytes}-byte cap")
+                chunks.append(chunk)
+    except urllib.error.HTTPError as e:
+        raise ValueError(
+            f"remote wordlist fetch failed: {url} returned "
+            f"HTTP {e.code}") from e
+    except urllib.error.URLError as e:
+        raise ValueError(
+            f"remote wordlist fetch failed: {url}: {e.reason}") from e
+    except OSError as e:
+        raise ValueError(
+            f"remote wordlist fetch failed: {url}: {e}") from e
+    text = b"".join(chunks).decode("utf-8", errors="replace")
+    return load_words_from_lines(text.splitlines())
 
 
 def dedupe_case_variants(words):
