@@ -189,7 +189,7 @@ Real terminal capture from SubX v0.1.0 (`subx --help` — the only command that 
 
 ![SubX --help](assets/screenshots/help.png)
 
-A real scan prints a rich results table with columns **Subdomain**, **Status**, **Source** (Passive / Brute / Both), and **IP Addresses**, followed by a summary line (`Finished in Xs. Found N active subdomains.`), per-phase timings (`Phases: passive 1.23s, brute-force 4.56s, validation 7.89s` — skipped phases are omitted, and a phase interrupted by Ctrl-C still reports the time spent before the interrupt, so a slow scan shows where the time went), per-source counts (`Sources: ...`), and a per-status breakdown (`Statuses: 200: 3, 301: 1, No HTTP: 2`) showing the 200/301/404 makeup at a glance. The JSON output carries the same per-phase timings in its `stats` block as `phase_timings`.
+A real scan prints a rich results table with columns **Subdomain**, **Status**, **Source** (Passive / Brute / Both), and **IP Addresses**, followed by a summary line (`Finished in Xs. Found N active subdomains.`), per-phase timings (`Phases: passive 1.23s, brute-force 4.56s, validation 7.89s` — skipped phases are omitted, and a phase interrupted by Ctrl-C still reports the time spent before the interrupt, so a slow scan shows where the time went), per-source counts (`Sources: ...`), a per-source candidate count (`Passive sources: crt.sh: 12, HackerTarget: 5, AlienVault: 0, urlscan.io: 3` — every queried source is listed, including one that returned nothing or failed, so a silently dead source is visible instead of disappearing), and a per-status breakdown (`Statuses: 200: 3, 301: 1, No HTTP: 2`) showing the 200/301/404 makeup at a glance. The JSON output carries the same per-phase timings in its `stats` block as `phase_timings` and the per-source counts as `passive_source_counts`.
 
 ---
 
@@ -350,6 +350,12 @@ files all show the same clean list.
       "301": 4,
       "No HTTP": 2
     },
+    "passive_source_counts": {
+      "crt.sh": 12,
+      "HackerTarget": 5,
+      "AlienVault": 0,
+      "urlscan.io": 3
+    },
     "wildcard_filtered": 2,
     "dns_cache_hits": 7
   }
@@ -361,7 +367,10 @@ validation produced (before `--only-live`/`--exclude-status`/
 `--include-status` display filtering), rows carried over from a
 `--resume` file instead of re-validated this run, the per-status
 breakdown of the displayed rows (numeric codes ascending, then the
-DNS-only labels), wildcard false positives dropped, and DNS results
+DNS-only labels), the per-source candidate counts (a candidate
+found by two sources is credited to both, so the per-source total
+can exceed the unique candidate count; a source that returned
+nothing or failed records 0), wildcard false positives dropped, and DNS results
 reused from the cache.
 
 ### CSV

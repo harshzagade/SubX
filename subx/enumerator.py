@@ -75,6 +75,15 @@ class Enumerator:
         # reports this count in the scan summary so a silently dropped
         # source is visible instead of disappearing into a debug log.
         self.source_failures = {}
+        # Candidates each passive source contributed, display name ->
+        # count, in SOURCES order. A source that returned nothing (or
+        # failed outright) records 0, so the summary shows it instead
+        # of silently omitting it -- that is the whole point: a dead
+        # source must be visible, not invisible. Counts are per
+        # source, so a candidate found by two sources is credited to
+        # both; the per-source total can therefore exceed the number
+        # of unique candidates.
+        self.source_counts = {}
 
     def passive_enumerate(self):
         """Passive enumeration using multiple sources"""
@@ -111,8 +120,10 @@ class Enumerator:
                     break
             if found is None:
                 self.source_failures[name] = str(last_error)
+                self.source_counts[name] = 0
                 self.log.error(f"Error querying {name}: {last_error}")
             else:
+                self.source_counts[name] = len(found)
                 self.log.debug(f"Found [green]{len(found)}[/green] candidates from {name}.")
                 subdomains.update(found)
 

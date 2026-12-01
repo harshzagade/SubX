@@ -51,7 +51,8 @@ def render_results(console, log, results, found_subdomains, validator,
                    resumed_count=0, final_urls=None, redirect_counts=None,
                    body_hashes=None, exclude_cname=None,
                    exclude_title=None,
-                   include_status=None, max_results=None, phase_timings=None):
+                   include_status=None, max_results=None, phase_timings=None,
+                   passive_source_counts=None):
     """Display the results table/summary and save the output file.
 
     Shared by the normal end-of-scan path and the KeyboardInterrupt
@@ -98,6 +99,14 @@ def render_results(console, log, results, found_subdomains, validator,
     printed as a ``Phases:`` line next to ``Finished in ...`` and
     carried in the JSON ``stats`` block, so a slow scan shows where
     the time went.
+    ``passive_source_counts`` maps each passive source's display name
+    to the number of candidates it contributed this run
+    (``Enumerator.source_counts``); a source that returned nothing
+    or failed records 0, so a silently dead source is visible in
+    the summary instead of disappearing. It is printed as a
+    ``Passive sources:`` line next to ``Sources:`` and carried in
+    the JSON ``stats`` block as ``passive_source_counts``. ``None``
+    (or an empty dict, e.g. ``--no-passive``) prints no line.
     """
     duration = time.time() - start_time
     if results:
@@ -268,6 +277,9 @@ def render_results(console, log, results, found_subdomains, validator,
             if phase_line:
                 console.print(f"[dim]Phases: {phase_line}[/dim]")
             console.print(f"[dim]Sources: {', '.join(summary_items)}[/dim]")
+            if passive_source_counts:
+                console.print(f"[dim]Passive sources: "
+                              f"{', '.join(f'{s}: {c}' for s, c in passive_source_counts.items())}[/dim]")
             console.print(f"[dim]Statuses: {', '.join(f'{s}: {c}' for s, c in status_counts.items())}[/dim]")
             if validator.wildcard_filtered:
                 console.print(f"[dim]Filtered {validator.wildcard_filtered} wildcard false positive(s).[/dim]")
@@ -312,6 +324,7 @@ def render_results(console, log, results, found_subdomains, validator,
                             "validated": validated_count,
                             "resumed": resumed_count,
                             "status_breakdown": status_counts,
+                            "passive_source_counts": dict(passive_source_counts or {}),
                             "wildcard_filtered": getattr(validator, "wildcard_filtered", 0),
                             "dns_cache_hits": getattr(validator, "dns_cache_hits", 0),
                             "phase_timings": dict(phase_timings or {}),
@@ -905,7 +918,9 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        exclude_title=exclude_title,
                        include_status=include_status,
                        max_results=max_results,
-                       phase_timings=phase_timings)
+                       phase_timings=phase_timings,
+                       passive_source_counts=getattr(
+                           enumerator, "source_counts", {}))
 
     except KeyboardInterrupt:
         # A phase interrupted mid-flight still gets its time
@@ -934,7 +949,9 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        exclude_title=exclude_title,
                        include_status=include_status,
                        max_results=max_results,
-                       phase_timings=phase_timings)
+                       phase_timings=phase_timings,
+                       passive_source_counts=getattr(
+                           enumerator, "source_counts", {}))
         sys.exit(130)
 
 
