@@ -18,7 +18,8 @@ from .filters import parse_exclude_patterns, excluded_subdomain
 from .wordlist import (load_wordlist, load_words_from_lines,
                       load_wordlist_from_url, is_remote_wordlist,
                       dedupe_case_variants, skip_passive_hits)
-from .results import (dedupe_results, sort_results, filter_live_results,
+from .results import (dedupe_results, sort_results, SORT_BY_CHOICES,
+                      filter_live_results,
                       count_statuses, cap_results, format_phase_timings,
                       is_live_status, normalize_subdomain,
                       load_resumed_results,
@@ -52,6 +53,7 @@ def render_results(console, log, results, found_subdomains, validator,
                    body_hashes=None, exclude_cname=None,
                    exclude_title=None,
                    include_status=None, max_results=None, phase_timings=None,
+                   sort_by="name",
                    passive_source_counts=None):
     """Display the results table/summary and save the output file.
 
@@ -98,8 +100,11 @@ def render_results(console, log, results, found_subdomains, validator,
     phases are absent, so they stay out of the summary. It is
     printed as a ``Phases:`` line next to ``Finished in ...`` and
     carried in the JSON ``stats`` block, so a slow scan shows where
-    the time went.
-    ``passive_source_counts`` maps each passive source's display name
+    the time went. ``sort_by`` is the ``--sort-by`` key (``"name"``,
+    ``"status"`` or ``"ip"``): it decides the row order for the
+    table, quiet output, and saved files alike, and is recorded in
+    the JSON ``stats`` block so pipelines know what order the rows
+    are in. ``passive_source_counts`` maps each passive source's display name
     to the number of candidates it contributed this run
     (``Enumerator.source_counts``); a source that returned nothing
     or failed records 0, so a silently dead source is visible in
@@ -116,10 +121,10 @@ def render_results(console, log, results, found_subdomains, validator,
                 f"below ({len(results)} of {len(found_subdomains)} "
                 f"candidate(s) validated).[/bold yellow]")
         # Collapse spelling variants of the same DNS host (letter case,
-        # trailing dot) into one row, then sort deterministically, so the
-        # table, quiet output, and saved files (-o) all show the same
-        # clean, ordered list.
-        results = sort_results(dedupe_results(results))
+        # trailing dot) into one row, then sort by the --sort-by key,
+        # so the table, quiet output, and saved files (-o) all show
+        # the same clean, ordered list.
+        results = sort_results(dedupe_results(results), sort_by=sort_by)
         # Validated count is captured before the display filters
         # (--only-live, --exclude-status) so the JSON stats block
         # reports what validation actually produced, not what survived
@@ -328,6 +333,7 @@ def render_results(console, log, results, found_subdomains, validator,
                             "wildcard_filtered": getattr(validator, "wildcard_filtered", 0),
                             "dns_cache_hits": getattr(validator, "dns_cache_hits", 0),
                             "phase_timings": dict(phase_timings or {}),
+                            "sort_by": sort_by,
                             "max_results": max_results,
                             "hidden_by_max_results": hidden_by_max,
                         },
@@ -411,6 +417,8 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Glob pattern to hide results whose CNAME alias matches it (e.g. "*.cloudfront.net"); repeatable, applied after dedupe.')
 @click.option('--exclude-title', multiple=True,
               help='Glob pattern to hide results whose recorded HTML title matches it (e.g. "*parked*"); repeatable, applied after dedupe; requires --titles.')
+@click.option('--sort-by', type=click.Choice(list(SORT_BY_CHOICES)), default="name", show_default=True,
+              help='Sort output rows by subdomain name, HTTP status, or first resolved IP (e.g. "--sort-by status" triages live hosts first; "--sort-by ip" groups hosts sharing an address).')
 @click.option('--max-results', type=click.IntRange(min=1), default=None,
               help='Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block, so huge scans stay readable.')
 @click.option('--no-wildcard-check', is_flag=True,
@@ -427,7 +435,7 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record the HTML <title> of each live host in a new results column (one extra GET per live row).')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name"):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -919,6 +927,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        include_status=include_status,
                        max_results=max_results,
                        phase_timings=phase_timings,
+                       sort_by=sort_by,
                        passive_source_counts=getattr(
                            enumerator, "source_counts", {}))
 
@@ -950,6 +959,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        include_status=include_status,
                        max_results=max_results,
                        phase_timings=phase_timings,
+                       sort_by=sort_by,
                        passive_source_counts=getattr(
                            enumerator, "source_counts", {}))
         sys.exit(130)

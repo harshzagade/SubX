@@ -42,6 +42,7 @@ def _install_stubs():
         click.Path = _DummyType
         click.FloatRange = _DummyType
         click.IntRange = _DummyType
+        click.Choice = _DummyType
         sys.modules["click"] = click
 
     if "rich" not in sys.modules:

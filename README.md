@@ -39,6 +39,7 @@
   - `--exclude-cname '*.cloudfront.net'` hides results whose CNAME alias matches the glob (repeatable), applied after dedupe — ideal for cutting known CDN/alias noise from pipelines
   - `--exclude-title '*parked*'` hides results whose recorded HTML `<title>` matches the glob (repeatable), applied after dedupe — ideal for cutting parking-page noise from pipelines; requires `--titles`, and rows with no recorded title are never dropped
   - `--max-results 50` caps the rendered rows after dedupe/sort and notes how many were hidden — ideal for keeping huge scans readable; the hidden count is logged and recorded in the JSON `stats` block
+  - `--sort-by status` sorts output rows by HTTP status instead of subdomain name (numeric codes first, then DNS-only rows) — ideal for triaging live hosts first; `--sort-by ip` sorts by first resolved IP instead, so hosts sharing an address group together; the chosen key is recorded in the JSON `stats` block as `sort_by`
   - `--no-wildcard-check` skips the wildcard-detection probes entirely for targets already known to be non-wildcard
   - `--titles` records each live host's HTML `<title>` in a new results column (one extra GET per live row, blank on any failure) — handy for telling lookalike subdomains apart at a glance
   - Redirects are followed and the final URL is recorded: when a probe's redirect chain lands on a different host or path than the subdomain probed, the results gain a `Final URL` column (and a `final_url` field in JSON, `Final URL` column in CSV, `=> URL` suffix in txt) so redirect chains stay visible instead of only the original name. The hop count is recorded too, as a `redirects` field in the JSON output (0 for a direct response, null for DNS-only rows), so long chains and redirect loops stand out without re-fetching; `--resume` carries prior hop counts through
@@ -297,6 +298,7 @@ enumeration control:
   --exclude-cname GLOB Hide results whose CNAME alias matches the glob (e.g. "*.cloudfront.net"); repeatable, applied after dedupe
   --exclude-title GLOB Hide results whose recorded HTML title matches the glob (e.g. "*parked*"); repeatable, applied after dedupe; requires --titles
   --max-results N      Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block
+  --sort-by CHOICE     Sort output rows by subdomain name, HTTP status, or first resolved IP (name, status, or ip; default: name)
   --no-wildcard-check  Skip wildcard detection entirely (for targets already known to be non-wildcard)
   --wildcard-ips IPS   Use these comma-separated wildcard IPs for filtering (e.g. "203.0.113.7,198.51.100.42") instead of running the detection probes; cannot be combined with --no-wildcard-check
   --no-follow-redirects
@@ -320,8 +322,9 @@ output & logging:
 
 Before display or saving, results are deduplicated (spelling variants of
 the same DNS host, e.g. letter case or a trailing dot, are collapsed into
-one row) and sorted by subdomain, so the table, quiet output, and saved
-files all show the same clean list.
+one row) and sorted — by subdomain by default, or by HTTP status / first
+resolved IP with `--sort-by status` / `--sort-by ip` — so the table, quiet
+output, and saved files all show the same clean list.
 
 ### JSON
 ```json
@@ -357,7 +360,8 @@ files all show the same clean list.
       "urlscan.io": 3
     },
     "wildcard_filtered": 2,
-    "dns_cache_hits": 7
+    "dns_cache_hits": 7,
+    "sort_by": "name"
   }
 }
 ```
@@ -370,8 +374,8 @@ breakdown of the displayed rows (numeric codes ascending, then the
 DNS-only labels), the per-source candidate counts (a candidate
 found by two sources is credited to both, so the per-source total
 can exceed the unique candidate count; a source that returned
-nothing or failed records 0), wildcard false positives dropped, and DNS results
-reused from the cache.
+nothing or failed records 0), wildcard false positives dropped, DNS results
+reused from the cache, and the `--sort-by` key the rows are ordered by.
 
 ### CSV
 ```csv

@@ -193,8 +193,59 @@ def dedupe_results(results):
     return [tuple(row) for row in merged.values()]
 
 
-def sort_results(results):
-    """Sort rows deterministically: subdomain first, then best status."""
+def _first_ip_key(ips):
+    """Sort key for a row's IP column, for ``--sort-by ip``.
+
+    The first listed IP decides the row's position: IPv4 numerically
+    first, then IPv6/other addresses alphabetically, then rows with
+    no parseable IP at all. The IP column is a comma-separated string
+    (A records first, then AAAA), so only the first token is read --
+    a row's leading address is what a triage sort should group on.
+    """
+    for chunk in str(ips).split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            addr = ipaddress.ip_address(chunk)
+        except ValueError:
+            continue
+        if isinstance(addr, ipaddress.IPv4Address):
+            return (0, int(addr))
+        return (1, str(addr))
+    return (2, "")
+
+
+# The accepted ``--sort-by`` values, in the order the CLI offers them.
+SORT_BY_CHOICES = ("name", "status", "ip")
+
+
+def sort_results(results, sort_by="name"):
+    """Sort rows deterministically, by the chosen key.
+
+    ``name`` (the default) sorts by subdomain, then best status --
+    the original behaviour, so the table, quiet output, and saved
+    files all show the same clean list. ``status`` sorts by HTTP
+    status first (numeric codes ascending, then the DNS-only labels,
+    so live 200s come before DNS-only rows) with the subdomain as
+    tie-break, for triaging live hosts first. ``ip`` sorts by the
+    row's first resolved IP (IPv4 numerically, then IPv6, rows with
+    no IP last) with the subdomain as tie-break, for grouping hosts
+    that share an address. An unknown ``sort_by`` raises
+    ``ValueError`` so the CLI fails fast instead of silently falling
+    back to name order.
+    """
+    if sort_by not in SORT_BY_CHOICES:
+        raise ValueError(
+            f"unknown sort key {sort_by!r} "
+            f"(expected one of: {', '.join(SORT_BY_CHOICES)})"
+        )
+    if sort_by == "status":
+        return sorted(results,
+                      key=lambda r: (_status_rank(r[1]), r[0].lower()))
+    if sort_by == "ip":
+        return sorted(results,
+                      key=lambda r: (_first_ip_key(r[3]), r[0].lower()))
     return sorted(results, key=lambda r: (r[0].lower(), _status_rank(r[1])))
 
 

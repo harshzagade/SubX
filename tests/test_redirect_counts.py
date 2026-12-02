@@ -241,6 +241,7 @@ def _install_render_stubs():
     click.Path = _DummyType
     click.FloatRange = _DummyType
     click.IntRange = _DummyType
+    click.Choice = _DummyType
 
     rich = types.ModuleType("rich")
 
