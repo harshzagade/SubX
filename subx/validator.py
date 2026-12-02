@@ -123,7 +123,7 @@ class Validator:
                  dns_retries=None, resolver_ip=None, http_retries=None,
                  doh_url=None, delay=None, follow_redirects=True,
                  user_agent=None, head_only=False, dns_tcp=False,
-                 dns_port=None):
+                 dns_port=None, no_aaaa=False):
         self.wildcard_ips = wildcard_ips or set()
         if dns_timeout is None:
             dns_timeout = self.DEFAULT_DNS_TIMEOUT
@@ -257,6 +257,13 @@ class Validator:
                 f"got {dns_port!r}"
             )
         self.dns_port = dns_port
+        # Whether AAAA lookups are skipped entirely (``--no-aaaa``).
+        # For targets known to be v4-only this saves one DNS query per
+        # candidate (plus the AAAA half of each wildcard probe), at
+        # the cost that a v6-only name is then a miss, not a hit --
+        # ``_cached_dns`` queries only A when this is on. The default
+        # keeps the dual-stack behaviour.
+        self.no_aaaa = bool(no_aaaa)
         # How many candidates were dropped as wildcard false positives.
         # Incremented from worker threads, so updates are serialized.
         self.wildcard_filtered = 0
@@ -365,11 +372,13 @@ class Validator:
         answer for this name". Each record type is probed
         independently, so a v6-only wildcard (random names resolve
         to AAAA records but carry no A record) is caught the same
-        way the A-record one is.
+        way the A-record one is. With ``no_aaaa`` (``--no-aaaa``)
+        the AAAA probe is skipped too, so the wildcard check costs
+        one query per random name instead of two.
         """
         full_domain = f"{self._random_label()}.{domain}"
         ips = set()
-        for rdtype in ("A", "AAAA"):
+        for rdtype in ("A",) if self.no_aaaa else ("A", "AAAA"):
             try:
                 answers = self._resolve(full_domain, rdtype)
                 ips.update(str(ip) for ip in answers)
@@ -460,7 +469,11 @@ class Validator:
         by the AAAA addresses, deduplicated in order, so the IP column
         shows the full dual-stack picture and the wildcard filter
         (which drops a candidate only when *all* its IPs are wildcard
-        IPs) applies to the v6 set as well.
+        IPs) applies to the v6 set as well. The one exception is
+        ``no_aaaa`` (``--no-aaaa``): then only A is queried, so a
+        v6-only name is a miss -- the flag is for targets already
+        known to be v4-only, where the saved query is worth that
+        trade-off.
 
         Definitive misses (NXDOMAIN, NoAnswer, other DNSErrors) are
         cached too, since a dead name stays dead for the length of a
@@ -486,7 +499,7 @@ class Validator:
             final_name, alias = self.resolve_cnames(subdomain)
             ips = []
             failures = []
-            for rdtype in ("A", "AAAA"):
+            for rdtype in ("A",) if self.no_aaaa else ("A", "AAAA"):
                 try:
                     answers = self._resolve(final_name, rdtype)
                 except dns.resolver.Timeout:
@@ -497,8 +510,9 @@ class Validator:
                     continue
                 ips.extend(str(ip) for ip in answers)
             if not ips:
-                # Both record types failed definitively; surface the
-                # last failure so the caller caches it as a miss.
+                # Every queried record type failed definitively;
+                # surface the last failure so the caller caches it
+                # as a miss.
                 raise failures[-1]
             result = (list(dict.fromkeys(ips)), alias)
         except dns.resolver.Timeout:

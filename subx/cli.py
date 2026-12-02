@@ -391,6 +391,8 @@ def render_results(console, log, results, found_subdomains, validator,
               help='IP address of a custom DNS resolver (e.g. 1.1.1.1) instead of the system resolver.')
 @click.option('--doh', default=None,
               help='DNS-over-HTTPS endpoint URL (e.g. https://dns.cloudflare.com/dns-query) instead of UDP DNS; cannot be combined with --resolver.')
+@click.option('--no-aaaa', is_flag=True,
+              help='Skip AAAA lookups entirely (for targets known to be v4-only, saving one DNS query per candidate); a v6-only name is then a miss, not a hit.')
 @click.option('--dns-tcp', is_flag=True,
               help='Send DNS queries over TCP instead of UDP (for networks where UDP port 53 is filtered or truncated); a no-op with --doh, which already uses TCP.')
 @click.option('--dns-port', type=click.IntRange(min=1, max=65535), default=53, show_default=True,
@@ -435,7 +437,7 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record the HTML <title> of each live host in a new results column (one extra GET per live row).')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name"):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -597,6 +599,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                               head_only=head_only,
                               dns_tcp=dns_tcp,
                               dns_port=dns_port,
+                              no_aaaa=no_aaaa,
                               wildcard_ips=wildcard_ips)
     except ValueError as e:
         console.print(f"[bold red]Invalid option:[/bold red] {e}")
@@ -609,6 +612,9 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                  "no response body is downloaded")
     if dns_tcp:
         log.info("[bold blue]i[/bold blue] DNS queries go over TCP instead of UDP (--dns-tcp)")
+    if no_aaaa:
+        log.info("[bold blue]i[/bold blue] AAAA lookups skipped (--no-aaaa): "
+                 "v6-only names are treated as misses")
     if dns_port != 53:
         log.info(f"[bold blue]i[/bold blue] DNS queries go to port {dns_port} instead of 53 (--dns-port)")
     found_subdomains = {}  # subdomain -> source
