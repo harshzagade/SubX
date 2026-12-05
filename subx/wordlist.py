@@ -138,6 +138,52 @@ def dedupe_case_variants(words):
     return unique, len(words) - len(unique)
 
 
+def load_input_lines(lines):
+    """Normalize an iterable of subdomain lines from ``--input FILE`` into candidates.
+
+    Each line is stripped of surrounding whitespace, lowercased, and a
+    trailing dot is removed (bare FQDNs sometimes end with a dot in
+    zone files or tool output). Blank lines and comment lines starting
+    with ``#`` are dropped. Duplicate entries, compared
+    case-insensitively, are collapsed to the first-seen order so the
+    candidate list is deterministic regardless of how the file was
+    assembled -- the same dedup rule as ``dedupe_case_variants`` for
+    wordlists, applied here because input files are likely to be
+    assembled from tool output with their own case conventions.
+
+    Returns a list of normalized candidate strings, preserving
+    first-seen order.
+    """
+    seen = set()
+    result = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        # Lowercase and strip trailing dot so comparisons are uniform.
+        normalized = line.lower().rstrip(".")
+        if not normalized:
+            continue
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(normalized)
+    return result
+
+
+def load_input_subdomains(path):
+    """Read candidate subdomains from a file at ``path``.
+
+    Opens the file and delegates normalization to ``load_input_lines``,
+    so blank lines, comment lines (``#``), trailing dots, and
+    case-variant duplicates are all stripped before the candidates
+    reach the CLI. Any ``OSError`` (file not found, permission denied)
+    propagates to the CLI, which reports it and exits with code 2.
+    """
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return load_input_lines(f)
+
+
 def skip_passive_hits(words, passive_subdomains, domain):
     """Drop brute-force words already discovered by passive sources.
 

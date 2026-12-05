@@ -123,7 +123,7 @@ class Validator:
                  dns_retries=None, resolver_ip=None, http_retries=None,
                  doh_url=None, delay=None, follow_redirects=True,
                  user_agent=None, head_only=False, dns_tcp=False,
-                 dns_port=None, no_aaaa=False):
+                 dns_port=None, no_aaaa=False, https_only=False):
         self.wildcard_ips = wildcard_ips or set()
         if dns_timeout is None:
             dns_timeout = self.DEFAULT_DNS_TIMEOUT
@@ -264,6 +264,12 @@ class Validator:
         # ``_cached_dns`` queries only A when this is on. The default
         # keeps the dual-stack behaviour.
         self.no_aaaa = bool(no_aaaa)
+        # Whether HTTP probes try HTTPS only, never falling back to plain
+        # HTTP (``--https-only``). When True, a host that answers on HTTP
+        # but not HTTPS is reported "No HTTP" rather than the HTTP status.
+        # The default (False) keeps the existing "HTTPS first, then HTTP"
+        # fallback behaviour so cleartext-only services are still found.
+        self.https_only = bool(https_only)
         # How many candidates were dropped as wildcard false positives.
         # Incremented from worker threads, so updates are serialized.
         self.wildcard_filtered = 0
@@ -590,7 +596,8 @@ class Validator:
 
         One extra GET per call -- the caller decides when a title is
         worth it (live hosts only). Tries HTTPS first, then HTTP,
-        reusing the probe's transient-retry behaviour; any failure (no
+        reusing the probe's transient-retry behaviour; with
+        ``https_only`` set (``--https-only``) only HTTPS is tried. Any failure (no
         HTTP service, a non-2xx/3xx status, a missing ``<title>``)
         leaves the title blank instead of failing the scan. Only the
         first 64 KiB of the body is scanned, since ``<title>`` lives
@@ -600,7 +607,10 @@ class Validator:
         silently fetching nothing.
         """
         subdomain = to_ascii_domain(subdomain)
-        for protocol in ("https", "http"):
+        # With ``https_only`` (``--https-only``) only HTTPS is tried for
+        # title fetches too, mirroring the same restriction in validate().
+        protocols = ("https",) if self.https_only else ("https", "http")
+        for protocol in protocols:
             try:
                 response = self._probe_http(f"{protocol}://{subdomain}")
             except requests.RequestException:
@@ -645,7 +655,9 @@ class Validator:
         landing page's status; with ``follow_redirects=False`` it
         reports the first response's status instead (a 301 stays a
         301), so pipelines see the raw redirect rather than the
-        landing page's 200.
+        landing page's 200. With ``https_only`` set (``--https-only``)
+        only HTTPS is tried: a host answering only on plain HTTP is
+        reported "No HTTP".
         """
         subdomain = to_ascii_domain(subdomain)
         if self.delay:
@@ -671,7 +683,11 @@ class Validator:
             # protocol's probe is retried once on transient failures
             # (connection error / timeout) inside _probe_http, so a
             # flaky network does not mark a live host "No HTTP".
-            for protocol in ["https", "http"]:
+            # With ``https_only`` (``--https-only``) only HTTPS is
+            # tried: a host that answers on plain HTTP but not HTTPS
+            # is reported "No HTTP" instead, keeping TLS checks strict.
+            protocols = ["https"] if self.https_only else ["https", "http"]
+            for protocol in protocols:
                 try:
                     url = f"{protocol}://{subdomain}"
                     # Use a short timeout to keep it fast

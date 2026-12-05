@@ -17,7 +17,8 @@ from .validator import Validator, to_ascii_domain
 from .filters import parse_exclude_patterns, excluded_subdomain
 from .wordlist import (load_wordlist, load_words_from_lines,
                       load_wordlist_from_url, is_remote_wordlist,
-                      dedupe_case_variants, skip_passive_hits)
+                      dedupe_case_variants, skip_passive_hits,
+                      load_input_lines, load_input_subdomains)
 from .results import (dedupe_results, sort_results, SORT_BY_CHOICES,
                       filter_live_results,
                       count_statuses, cap_results, format_phase_timings,
@@ -435,9 +436,13 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Custom User-Agent header for HTTP probes and title fetches (e.g. a browser agent) instead of the python-requests default.')
 @click.option('--titles', 'fetch_titles', is_flag=True,
               help='Record the HTML <title> of each live host in a new results column (one extra GET per live row).')
+@click.option('--input', 'input_file', default=None, type=click.Path(),
+              help='Read candidate subdomains from a file (one per line) or stdin when the value is "-"; passive and brute-force phases are skipped, source label is "Input".')
+@click.option('--https-only', is_flag=True,
+              help='Probe HTTPS only during HTTP validation (never fall back to plain HTTP); a host answering only on HTTP is reported "No HTTP". Cannot be combined with --no-http.')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -451,6 +456,14 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
 
     if head_only and fetch_titles:
         console.print("[bold red]--head-only cannot be combined with --titles: HEAD responses carry no body to read a title from.[/bold red]")
+        sys.exit(2)
+
+    if https_only and no_http:
+        console.print("[bold red]--https-only requires the HTTP check; remove --no-http.[/bold red]")
+        sys.exit(2)
+
+    if input_file and wordlist:
+        console.print("[bold red]--input cannot be combined with --wordlist: pick one candidate source.[/bold red]")
         sys.exit(2)
 
     if exclude_status:
@@ -557,6 +570,47 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
         console.print(LOGO)
         console.print()
         console.print(f"[dim]Target:[/dim] [bold white]{domain}[/bold white] [dim]|[/dim] [dim]Threads:[/dim] [white]{threads}[/white] [dim]|[/dim] [dim]HTTP:[/dim] [white]{'enabled' if not no_http else 'disabled'}[/white]\n")
+
+    # --input FILE: load candidates up front so a missing/unreadable
+    # file fails fast with exit 2 before any network work. The domain
+    # check (every candidate must be a subdomain of the target) is
+    # applied here too, so a stray line in the input file surfaces
+    # immediately rather than causing a confusing DNS miss at scan time.
+    # Loading before the try block keeps the fail-fast path clean of
+    # the KeyboardInterrupt / phase-timing machinery.
+    input_candidates = None
+    if input_file is not None:
+        try:
+            if input_file == "-":
+                raw = load_input_lines(sys.stdin)
+            else:
+                raw = load_input_subdomains(input_file)
+        except OSError as e:
+            console.print(f"[bold red]Invalid --input:[/bold red] {e}")
+            sys.exit(2)
+        if not raw:
+            console.print("[bold red]Invalid --input:[/bold red] no candidates found in input")
+            sys.exit(2)
+        # Validate that every candidate is a proper subdomain of the
+        # target: it must end with ".<domain>" (not equal the bare
+        # domain), so junk lines fail fast instead of silently resolving
+        # to unrelated addresses or wasting probes on the apex.
+        # The punycode-normalised form is collected as we go, so the
+        # conversion is not repeated below.
+        suffix = "." + domain
+        input_candidates = []
+        for sub in raw:
+            try:
+                norm_sub = to_ascii_domain(sub)
+            except ValueError as e:
+                console.print(f"[bold red]Invalid --input:[/bold red] {sub!r} is not a valid domain: {e}")
+                sys.exit(2)
+            if norm_sub == domain or not norm_sub.endswith(suffix):
+                console.print(
+                    f"[bold red]Invalid --input:[/bold red] "
+                    f"{sub!r} is not a subdomain of {domain}")
+                sys.exit(2)
+            input_candidates.append(norm_sub)
     
     start_time = time.time()
 
@@ -600,7 +654,8 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                               dns_tcp=dns_tcp,
                               dns_port=dns_port,
                               no_aaaa=no_aaaa,
-                              wildcard_ips=wildcard_ips)
+                              wildcard_ips=wildcard_ips,
+                              https_only=https_only)
     except ValueError as e:
         console.print(f"[bold red]Invalid option:[/bold red] {e}")
         sys.exit(2)
@@ -617,6 +672,9 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                  "v6-only names are treated as misses")
     if dns_port != 53:
         log.info(f"[bold blue]i[/bold blue] DNS queries go to port {dns_port} instead of 53 (--dns-port)")
+    if https_only:
+        log.info("[bold blue]i[/bold blue] HTTPS-only probing (--https-only): "
+                 "HTTP fallback disabled; hosts answering only on plain HTTP are reported 'No HTTP'")
     found_subdomains = {}  # subdomain -> source
     # Validated rows, kept outside the try so a KeyboardInterrupt
     # still renders and saves what was found before the interrupt.
@@ -671,8 +729,23 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
             else:
                 log.info("[bold blue]i[/bold blue] No wildcard detected")
 
+        # --input FILE: skip passive and brute-force phases entirely and
+        # seed found_subdomains directly from the loaded candidates.
+        # The candidates were already validated (domain suffix check,
+        # punycode normalised) before the try block, so they are safe
+        # to use here without further checks. Passive and brute-force
+        # are both suppressed: the operator supplied the full candidate
+        # set, so running the other phases would add noise the operator
+        # has already chosen not to include.
+        if input_candidates is not None:
+            for sub in input_candidates:
+                found_subdomains[sub] = "Input"
+            log.info(
+                f"[bold blue]i[/bold blue] Loaded [white]{len(input_candidates)}[/white] "
+                f"candidate(s) from --input; passive and brute-force phases skipped")
+
         # 1. Passive Enumeration
-        if not no_passive:
+        if not no_passive and not input_file:
             log.info(f"[bold blue]i[/bold blue] Querying passive sources...")
             if only_sources:
                 names = ", ".join(Enumerator.SOURCES[k][0]
@@ -692,7 +765,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                 log.info(f"[dim]Passive source failures: {len(failures)} ({names}) -- retried once, still failing.[/dim]")
 
         # 2. Brute Force Enumeration
-        if not no_brute:
+        if not no_brute and not input_file:
             # Timed as a whole phase: wordlist load, case-dedupe,
             # passive/resume/exclude skips, and the probe run.
             current_phase, current_phase_start = "brute-force", time.monotonic()

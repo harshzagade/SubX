@@ -50,6 +50,8 @@
   - `--dns-tcp` sends DNS queries over TCP instead of UDP — for networks where UDP port 53 is filtered or truncated; a no-op with `--doh`, which already runs over TCP
   - `--dns-port PORT` queries the resolver on a non-standard DNS port (e.g. a local stub on 5353) instead of the standard port 53; a no-op with `--doh`, which uses the port in its URL
   - `--no-aaaa` skips AAAA lookups entirely — for targets known to be v4-only, saving one DNS query per candidate (plus the AAAA half of each wildcard probe); a v6-only name is then a miss, not a hit
+  - `--input FILE` skips passive enumeration and brute-forcing entirely and validates only the subdomains listed in the file (one per line; `"-"` reads stdin) — ideal for re-validating a target list from another tool; source label in results is "Input"
+  - `--https-only` probes HTTPS exclusively during HTTP validation, never falling back to plain HTTP — a host answering only on HTTP is reported "No HTTP"; ideal for TLS-strict pipelines
 
 ---
 
@@ -120,6 +122,11 @@ subx example.com -w https://example.com/wordlist.txt   # fetched over HTTPS (10 
 ### Wordlist from stdin
 ```bash
 assetfinder example.com | subx example.com -w -   # candidates piped in, same normalization as a file
+```
+
+### Validate a list from a file
+```bash
+subx example.com --input subs.txt   # skips passive + brute-force, validates only the listed subdomains; '-' reads stdin
 ```
 
 ### Active brute-force only
@@ -289,6 +296,7 @@ enumeration control:
   --no-passive         Disable passive source discovery
   --only-source NAME   Run only the named passive source(s) (crtsh, hackertarget, alienvault, urlscan; repeatable)
   --no-brute           Disable wordlist brute-forcing
+  --input FILE         Validate only the subdomains listed in FILE (one per line; '-' reads stdin); passive and brute-force phases are skipped, source label is "Input"; cannot be combined with --wordlist
   --exclude-sub GLOB   Skip brute-force candidates matching the glob (repeatable)
   --no-http            Skip HTTP/HTTPS service validation
   --only-live          Show only subdomains with a working HTTP service (hides DNS-only rows)
@@ -306,6 +314,7 @@ enumeration control:
   --no-follow-redirects
                        Report the first response status instead of following redirects (a 301 stays a 301)
   --head-only          Use HEAD instead of GET for HTTP probes (lighter, no body downloaded) when only the status code matters; cannot be combined with --titles
+  --https-only         Probe HTTPS only during HTTP validation (never fall back to plain HTTP); a host answering only on HTTP is reported "No HTTP"; cannot be combined with --no-http
   --user-agent STRING  Send a custom User-Agent header on HTTP probes and title fetches instead of the python-requests default
   --titles             Record the HTML <title> of each live host in a new results column (one extra GET per live row)
   --resume FILE        Resume from a previous -o JSON output; skip re-validating hosts already recorded there
