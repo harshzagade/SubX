@@ -222,11 +222,12 @@ def test_resume_carries_body_hash(tmp_path):
              "body_hash": 12345},
         ],
     }))
-    rows, _, _, _, body_hashes = load_resumed_results(str(path))
+    rows, _, _, _, body_hashes, cert_expires_days = load_resumed_results(str(path))
     assert len(rows) == 3
     # Only the well-formed string hash survives; null and non-string
     # values are ignored like the other optional fields.
     assert body_hashes == {"www.example.com": "a1b2c3d4e5f6"}
+    assert cert_expires_days == {}
 
 
 # ---------------------------------------------------------------------------
@@ -437,6 +438,7 @@ class TestBodyHashCli:
             "final_url": None,
             "redirects": None,
             "body_hash": "deadbeefcafe",
+            "cert_expires_days": None,
         }]
 
     def test_resume_carries_prior_body_hash(self, monkeypatch, tmp_path):

@@ -52,6 +52,7 @@
   - `--no-aaaa` skips AAAA lookups entirely — for targets known to be v4-only, saving one DNS query per candidate (plus the AAAA half of each wildcard probe); a v6-only name is then a miss, not a hit
   - `--input FILE` skips passive enumeration and brute-forcing entirely and validates only the subdomains listed in the file (one per line; `"-"` reads stdin) — ideal for re-validating a target list from another tool; source label in results is "Input"
   - `--https-only` probes HTTPS exclusively during HTTP validation, never falling back to plain HTTP — a host answering only on HTTP is reported "No HTTP"; ideal for TLS-strict pipelines
+  - `--check-cert` records days remaining until TLS certificate expiry for each HTTPS host (a `cert_expires_days` field in the JSON output, null when unavailable) and flags certs expiring within 30 days in the scan summary; cannot be combined with `--no-http`
 
 ---
 
@@ -315,6 +316,7 @@ enumeration control:
                        Report the first response status instead of following redirects (a 301 stays a 301)
   --head-only          Use HEAD instead of GET for HTTP probes (lighter, no body downloaded) when only the status code matters; cannot be combined with --titles
   --https-only         Probe HTTPS only during HTTP validation (never fall back to plain HTTP); a host answering only on HTTP is reported "No HTTP"; cannot be combined with --no-http
+  --check-cert         Record days remaining until TLS certificate expiry for each HTTPS host (a `cert_expires_days` field in JSON, null when unavailable); certs expiring within 30 days are flagged in the scan summary; cannot be combined with --no-http
   --user-agent STRING  Send a custom User-Agent header on HTTP probes and title fetches instead of the python-requests default
   --titles             Record the HTML <title> of each live host in a new results column (one extra GET per live row)
   --resume FILE        Resume from a previous -o JSON output; skip re-validating hosts already recorded there
@@ -351,7 +353,8 @@ output, and saved files all show the same clean list.
       "title": "Example Site",
       "final_url": null,
       "redirects": 0,
-      "body_hash": "9f86d081884c"
+      "body_hash": "9f86d081884c",
+      "cert_expires_days": 87
     }
   ],
   "stats": {

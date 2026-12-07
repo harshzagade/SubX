@@ -1,3 +1,4 @@
+import datetime
 import dns.resolver
 import hashlib
 import html
@@ -5,6 +6,8 @@ import ipaddress
 import requests
 import random
 import re
+import socket
+import ssl
 import string
 import threading
 import time
@@ -123,7 +126,8 @@ class Validator:
                  dns_retries=None, resolver_ip=None, http_retries=None,
                  doh_url=None, delay=None, follow_redirects=True,
                  user_agent=None, head_only=False, dns_tcp=False,
-                 dns_port=None, no_aaaa=False, https_only=False):
+                 dns_port=None, no_aaaa=False, https_only=False,
+                 check_cert=False):
         self.wildcard_ips = wildcard_ips or set()
         if dns_timeout is None:
             dns_timeout = self.DEFAULT_DNS_TIMEOUT
@@ -169,6 +173,21 @@ class Validator:
         # Like final_urls, a plain dict keeps validate()'s return
         # tuple stable.
         self.body_hashes = {}
+        # Whether to fetch the TLS certificate for each HTTPS host
+        # and record days remaining until expiry (``--check-cert``).
+        # When True, after a successful HTTPS probe, the leaf cert is
+        # fetched via ssl+socket (stdlib only, unverified context) and
+        # the days remaining until notAfter are stored in
+        # cert_expires_days. Any failure leaves the entry absent
+        # (None). Only fetched for HTTPS successes -- HTTP-only rows,
+        # DNS-only rows, and --no-http runs never populate this dict.
+        self.check_cert = bool(check_cert)
+        # Days remaining until TLS certificate expiry, keyed by
+        # subdomain. Only populated when check_cert=True and the HTTPS
+        # probe succeeded. A plain dict keeps validate()'s return
+        # tuple stable. Negative values mean the cert has already
+        # expired.
+        self.cert_expires_days = {}
         # Custom resolver: a single IP (v4 or v6) validated up front,
         # so garbage input fails fast instead of breaking mid-scan.
         # ``None`` keeps the system resolver, exactly as before.
@@ -302,6 +321,41 @@ class Validator:
         self.resolver.timeout = dns_timeout
         self.resolver.lifetime = dns_timeout
         self.resolver.port = dns_port
+
+    def _fetch_cert_expiry(self, host):
+        """Return days until ``host``'s TLS certificate expires.
+
+        Opens a TLS connection to (host, 443) using an unverified
+        context (``check_hostname=False``, ``CERT_NONE``) -- the
+        cert is read only to extract dates, never trusted. The
+        connection timeout reuses ``self.http_timeout``.
+
+        Returns whole days from now (UTC) to the certificate's
+        ``notAfter`` field; negative when the cert has already
+        expired. Returns ``None`` on any failure (timeout, TLS
+        error, unparseable date, missing cert, no connection) so
+        a cert fetch never fails the scan.
+        """
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            with socket.create_connection(
+                    (host, 443), timeout=self.http_timeout) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert()
+            if not cert:
+                return None
+            not_after = cert.get("notAfter")
+            if not not_after:
+                return None
+            expiry = datetime.datetime.strptime(
+                not_after, "%b %d %H:%M:%S %Y %Z"
+            ).replace(tzinfo=datetime.timezone.utc)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            return (expiry - now).days
+        except Exception:
+            return None
 
     def _resolve_doh(self, name, rdtype):
         """Resolve ``name``/``rdtype`` over DNS-over-HTTPS.
@@ -731,6 +785,19 @@ class Validator:
                                     hashlib.sha256(body)
                                     .hexdigest()[:12]
                                 )
+                        # TLS cert expiry: only fetched on the HTTPS
+                        # probe (never on the HTTP fallback), so the
+                        # days figure reflects the cert the browser
+                        # would see. Any failure (timeout, TLS error,
+                        # unparseable date) leaves the entry absent
+                        # and never fails the scan.
+                        if self.check_cert and protocol == "https":
+                            days = self._fetch_cert_expiry(subdomain)
+                            # A failed fetch records nothing: a failed
+                            # fetch is no data, not newer truth, so it
+                            # must not overwrite a good resumed value.
+                            if days is not None:
+                                self.cert_expires_days[subdomain] = days
                         return ips, response.status_code, alias
                 except requests.RequestException:
                     continue

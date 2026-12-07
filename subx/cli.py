@@ -55,7 +55,8 @@ def render_results(console, log, results, found_subdomains, validator,
                    exclude_title=None,
                    include_status=None, max_results=None, phase_timings=None,
                    sort_by="name",
-                   passive_source_counts=None):
+                   passive_source_counts=None,
+                   cert_expires_days=None):
     """Display the results table/summary and save the output file.
 
     Shared by the normal end-of-scan path and the KeyboardInterrupt
@@ -113,6 +114,11 @@ def render_results(console, log, results, found_subdomains, validator,
     ``Passive sources:`` line next to ``Sources:`` and carried in
     the JSON ``stats`` block as ``passive_source_counts``. ``None``
     (or an empty dict, e.g. ``--no-passive``) prints no line.
+    ``cert_expires_days`` maps subdomains to the days remaining until
+    TLS certificate expiry (``--check-cert``); it appears as the
+    ``cert_expires_days`` field in the JSON output (null for rows with
+    no HTTPS probe or a failed cert fetch), and hosts expiring within
+    30 days are counted in the summary line.
     """
     duration = time.time() - start_time
     if results:
@@ -216,6 +222,10 @@ def render_results(console, log, results, found_subdomains, validator,
         # rows with no probe response (DNS-only) or probed with HEAD
         # carry None in JSON.
         body_hashes = body_hashes or {}
+        # Cert expiry days were recorded per HTTPS host when
+        # --check-cert was used; rows with no HTTPS probe carry None
+        # in JSON.
+        cert_expires_days = cert_expires_days or {}
 
         if quiet:
             for sub, status, source, ips, alias in results:
@@ -303,6 +313,13 @@ def render_results(console, log, results, found_subdomains, validator,
             final_count = sum(1 for r in results if final_urls.get(r[0]))
             if final_count:
                 console.print(f"[dim]Recorded {final_count} final URL(s) after redirect(s).[/dim]")
+            cert_expiring_count = sum(
+                1 for r in results
+                if cert_expires_days.get(r[0]) is not None
+                and cert_expires_days[r[0]] <= 30
+            )
+            if cert_expiring_count:
+                console.print(f"[dim]{cert_expiring_count} cert(s) expiring within 30 days.[/dim]")
 
         # 5. Output to file
         if output:
@@ -316,7 +333,8 @@ def render_results(console, log, results, found_subdomains, validator,
                              "title": titles.get(r[0]) or None,
                              "final_url": final_urls.get(r[0]) or None,
                              "redirects": redirect_counts.get(r[0]),
-                             "body_hash": body_hashes.get(r[0])}
+                             "body_hash": body_hashes.get(r[0]),
+                             "cert_expires_days": cert_expires_days.get(r[0])}
                             for r, hint in zip(results, hints)
                         ],
                         "stats": {
@@ -440,9 +458,11 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Read candidate subdomains from a file (one per line) or stdin when the value is "-"; passive and brute-force phases are skipped, source label is "Input".')
 @click.option('--https-only', is_flag=True,
               help='Probe HTTPS only during HTTP validation (never fall back to plain HTTP); a host answering only on HTTP is reported "No HTTP". Cannot be combined with --no-http.')
+@click.option('--check-cert', is_flag=True,
+              help='Record days remaining until TLS certificate expiry for each HTTPS host (--check-cert); certs expiring within 30 days are flagged in the scan summary. Cannot be combined with --no-http.')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -460,6 +480,10 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
 
     if https_only and no_http:
         console.print("[bold red]--https-only requires the HTTP check; remove --no-http.[/bold red]")
+        sys.exit(2)
+
+    if check_cert and no_http:
+        console.print("[bold red]--check-cert requires the HTTP check; remove --no-http.[/bold red]")
         sys.exit(2)
 
     if input_file and wordlist:
@@ -555,12 +579,14 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
     resumed_final_urls = {}
     resumed_redirect_counts = {}
     resumed_body_hashes = {}
+    resumed_cert_expires_days = {}
     resumed_subs = set()
     if resume:
         try:
             (resumed_rows, resumed_titles, resumed_final_urls,
              resumed_redirect_counts,
-             resumed_body_hashes) = load_resumed_results(resume)
+             resumed_body_hashes,
+             resumed_cert_expires_days) = load_resumed_results(resume)
         except (OSError, ValueError) as e:
             console.print(f"[bold red]Invalid --resume file:[/bold red] {e}")
             sys.exit(2)
@@ -655,7 +681,8 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                               dns_port=dns_port,
                               no_aaaa=no_aaaa,
                               wildcard_ips=wildcard_ips,
-                              https_only=https_only)
+                              https_only=https_only,
+                              check_cert=check_cert)
     except ValueError as e:
         console.print(f"[bold red]Invalid option:[/bold red] {e}")
         sys.exit(2)
@@ -699,6 +726,10 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
     # merge as redirect_counts, so a resumed row keeps its recorded
     # body hash in the JSON output.
     body_hashes = {}
+    # Days remaining until TLS certificate expiry, keyed by subdomain:
+    # same seeding and fresh-wins merge as body_hashes, so a resumed
+    # row keeps its recorded cert days in the JSON output.
+    cert_expires_days = {}
 
     try:
         # 0. Wildcard Detection
@@ -930,6 +961,10 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                     normalize_subdomain(row[0]))
                 if body_hash:
                     body_hashes[normalize_subdomain(row[0])] = body_hash
+                cert_days = resumed_cert_expires_days.get(
+                    normalize_subdomain(row[0]))
+                if cert_days is not None:
+                    cert_expires_days[normalize_subdomain(row[0])] = cert_days
             if resumed_applied:
                 log.info(f"[bold blue]i[/bold blue] Resumed {len(resumed_applied)} previously validated subdomain(s) from [white]{resume}[/white]; skipping re-validation")
 
@@ -994,6 +1029,8 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
             getattr(validator, "redirect_counts", {}) or {})
         body_hashes.update(
             getattr(validator, "body_hashes", {}) or {})
+        cert_expires_days.update(
+            getattr(validator, "cert_expires_days", {}) or {})
         render_results(console, log, results, found_subdomains, validator,
                        output, only_live, quiet, start_time,
                        exclude_status=exclude_status, exclude_ip=exclude_ip,
@@ -1001,6 +1038,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        final_urls=final_urls,
                        redirect_counts=redirect_counts,
                        body_hashes=body_hashes,
+                       cert_expires_days=cert_expires_days,
                        exclude_cname=exclude_cname,
                        exclude_title=exclude_title,
                        include_status=include_status,
@@ -1026,6 +1064,8 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
             getattr(validator, "redirect_counts", {}) or {})
         body_hashes.update(
             getattr(validator, "body_hashes", {}) or {})
+        cert_expires_days.update(
+            getattr(validator, "cert_expires_days", {}) or {})
         render_results(console, log, results, found_subdomains, validator,
                        output, only_live, quiet, start_time, interrupted=True,
                        exclude_status=exclude_status, exclude_ip=exclude_ip,
@@ -1033,6 +1073,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        final_urls=final_urls,
                        redirect_counts=redirect_counts,
                        body_hashes=body_hashes,
+                       cert_expires_days=cert_expires_days,
                        exclude_cname=exclude_cname,
                        exclude_title=exclude_title,
                        include_status=include_status,
