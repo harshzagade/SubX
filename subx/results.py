@@ -472,8 +472,8 @@ def filter_excluded_statuses(results, codes):
     return [row for row in results if str(row[1]) not in codes]
 
 
-def parse_exclude_ip_networks(value):
-    """Parse a comma-separated ``--exclude-ip`` value into networks.
+def _parse_ip_networks(value, flag):
+    """Shared comma-separated IP/CIDR grammar for the IP filters.
 
     Each token is a CIDR range (``203.0.113.0/24``) or a bare IP
     (``203.0.113.7``, treated as a single-host network). CIDRs with
@@ -487,7 +487,7 @@ def parse_exclude_ip_networks(value):
         token = token.strip()
         if not token:
             raise ValueError(
-                "--exclude-ip needs at least one IP or CIDR "
+                f"{flag} needs at least one IP or CIDR "
                 "(expected comma-separated values like "
                 "'203.0.113.0/24,198.51.100.7')"
             )
@@ -498,12 +498,36 @@ def parse_exclude_ip_networks(value):
                 networks.append(ipaddress.ip_network(ipaddress.ip_address(token)))
         except ValueError:
             raise ValueError(
-                f"invalid IP or CIDR {token!r} in --exclude-ip "
+                f"invalid IP or CIDR {token!r} in {flag} "
                 "(expected values like '203.0.113.0/24' or '203.0.113.7')"
             ) from None
     if not networks:
-        raise ValueError("--exclude-ip needs at least one IP or CIDR")
+        raise ValueError(f"{flag} needs at least one IP or CIDR")
     return tuple(networks)
+
+
+def parse_exclude_ip_networks(value):
+    """Parse a comma-separated ``--exclude-ip`` value into networks.
+
+    Each token is a CIDR range (``203.0.113.0/24``) or a bare IP
+    (``203.0.113.7``, treated as a single-host network). CIDRs with
+    host bits set (``203.0.113.7/24``) are rejected so a typo does not
+    silently widen the filter; anything unparseable raises
+    ``ValueError`` so the CLI can fail fast instead of filtering
+    nothing. Returns a tuple of ``ipaddress`` network objects.
+    """
+    return _parse_ip_networks(value, "--exclude-ip")
+
+
+def parse_include_ip_networks(value):
+    """Parse a comma-separated ``--include-ip`` value into networks.
+
+    The inverse of ``parse_exclude_ip_networks``: same CIDR/IP
+    grammar (strict CIDRs, bare IPs as single-host networks, junk
+    fails fast), so both flags accept and reject exactly the same
+    values. Returns a tuple of ``ipaddress`` network objects.
+    """
+    return _parse_ip_networks(value, "--include-ip")
 
 
 def _row_ip_in_networks(ips, networks):
@@ -539,3 +563,18 @@ def filter_excluded_ip_results(results, networks):
     their full IP union.
     """
     return [row for row in results if not _row_ip_in_networks(row[3], networks)]
+
+
+def filter_included_ip_results(results, networks):
+    """Keep only rows with a resolved IP inside any of ``networks``.
+
+    Used by ``--include-ip``: the inverse of
+    ``--exclude-ip``, for pipelines that only care about one network
+    block. A row is kept when ANY of its IPs matches, so a host with
+    one in-range IP and one outside it is still shown -- the row's IP
+    set is what the pipeline sees. Rows with no parseable IP (DNS-only
+    rows, unparseable tokens) are dropped: they carry no IP to keep.
+    Run after ``dedupe_results``/``sort_results`` so merged rows are
+    matched on their full IP union.
+    """
+    return [row for row in results if _row_ip_in_networks(row[3], networks)]

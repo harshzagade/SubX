@@ -27,6 +27,7 @@ from .results import (dedupe_results, sort_results, SORT_BY_CHOICES,
                       parse_exclude_statuses, filter_excluded_statuses,
                       parse_include_statuses, filter_included_statuses,
                       parse_exclude_ip_networks, filter_excluded_ip_results,
+                      parse_include_ip_networks, filter_included_ip_results,
                       parse_wildcard_ips,
                       filter_excluded_cname_results,
                       filter_excluded_title_results)
@@ -49,7 +50,8 @@ def get_default_wordlist():
 
 def render_results(console, log, results, found_subdomains, validator,
                    output, only_live, quiet, start_time, interrupted=False,
-                   exclude_status=None, exclude_ip=None, titles=None,
+                   exclude_status=None, exclude_ip=None, include_ip=None,
+                   titles=None,
                    resumed_count=0, final_urls=None, redirect_counts=None,
                    body_hashes=None, exclude_cname=None,
                    exclude_title=None,
@@ -167,6 +169,14 @@ def render_results(console, log, results, found_subdomains, validator,
             hidden = ip_total - len(results)
             if hidden:
                 log.info(f"[dim]--exclude-ip: hid {hidden} row(s) with an IP in an excluded range; "
+                         f"showing {len(results)}.[/dim]")
+
+        if include_ip:
+            ip_total = len(results)
+            results = filter_included_ip_results(results, include_ip)
+            hidden = ip_total - len(results)
+            if hidden:
+                log.info(f"[dim]--include-ip: hid {hidden} row(s) without an IP in an included range; "
                          f"showing {len(results)}.[/dim]")
 
         if exclude_cname:
@@ -434,6 +444,8 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Comma-separated HTTP status codes to keep in results (e.g. "200,301"); rows with any other status, including DNS-only rows, are hidden; applied after dedupe; cannot be combined with --exclude-status.')
 @click.option('--exclude-ip', default=None,
               help='Comma-separated IPs/CIDR ranges to hide from results (e.g. "203.0.113.0/24"); applied after dedupe.')
+@click.option('--include-ip', default=None,
+              help='Comma-separated IPs/CIDR ranges to keep in results (e.g. "203.0.113.0/24"); rows with no IP in any range, including DNS-only rows, are hidden; applied after dedupe; cannot be combined with --exclude-ip.')
 @click.option('--exclude-cname', multiple=True,
               help='Glob pattern to hide results whose CNAME alias matches it (e.g. "*.cloudfront.net"); repeatable, applied after dedupe.')
 @click.option('--exclude-title', multiple=True,
@@ -462,7 +474,7 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record days remaining until TLS certificate expiry for each HTTPS host (--check-cert); certs expiring within 30 days are flagged in the scan summary. Cannot be combined with --no-http.')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -515,6 +527,19 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
             exclude_ip = parse_exclude_ip_networks(exclude_ip)
         except ValueError as e:
             console.print(f"[bold red]Invalid --exclude-ip:[/bold red] {e}")
+            sys.exit(2)
+
+    if include_ip:
+        # The include list and the exclude list pull in opposite
+        # directions; combining them is a mistake, not a filter.
+        if exclude_ip:
+            console.print("[bold red]--include-ip cannot be combined with --exclude-ip: "
+                          "pick one IP filter.[/bold red]")
+            sys.exit(2)
+        try:
+            include_ip = parse_include_ip_networks(include_ip)
+        except ValueError as e:
+            console.print(f"[bold red]Invalid --include-ip:[/bold red] {e}")
             sys.exit(2)
 
     if wildcard_ips:
@@ -1034,6 +1059,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
         render_results(console, log, results, found_subdomains, validator,
                        output, only_live, quiet, start_time,
                        exclude_status=exclude_status, exclude_ip=exclude_ip,
+                       include_ip=include_ip,
                        titles=titles, resumed_count=len(resumed_applied),
                        final_urls=final_urls,
                        redirect_counts=redirect_counts,
@@ -1069,6 +1095,7 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
         render_results(console, log, results, found_subdomains, validator,
                        output, only_live, quiet, start_time, interrupted=True,
                        exclude_status=exclude_status, exclude_ip=exclude_ip,
+                       include_ip=include_ip,
                        titles=titles, resumed_count=len(resumed_applied),
                        final_urls=final_urls,
                        redirect_counts=redirect_counts,

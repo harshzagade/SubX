@@ -36,6 +36,7 @@
   - `--exclude-status 403,404` hides results with those HTTP status codes, applied after dedupe — ideal for cutting 403/404 noise from pipelines
   - `--include-status 200,301` keeps only results with those HTTP status codes (DNS-only rows are dropped, since they carry no code), applied after dedupe — ideal for pipelines that only care about 200s; cannot be combined with `--exclude-status`
   - `--exclude-ip 203.0.113.0/24` hides results whose resolved IPs fall in the given ranges — ideal for cutting CDN-blanketed noise from pipelines
+  - `--include-ip 203.0.113.0/24` keeps only results whose resolved IPs fall in the given ranges — the inverse of `--exclude-ip`, for pipelines that only care about one network block; DNS-only rows are dropped, since they carry no IP to match; cannot be combined with `--exclude-ip`
   - `--exclude-cname '*.cloudfront.net'` hides results whose CNAME alias matches the glob (repeatable), applied after dedupe — ideal for cutting known CDN/alias noise from pipelines
   - `--exclude-title '*parked*'` hides results whose recorded HTML `<title>` matches the glob (repeatable), applied after dedupe — ideal for cutting parking-page noise from pipelines; requires `--titles`, and rows with no recorded title are never dropped
   - `--max-results 50` caps the rendered rows after dedupe/sort and notes how many were hidden — ideal for keeping huge scans readable; the hidden count is logged and recorded in the JSON `stats` block
@@ -306,6 +307,7 @@ enumeration control:
   --include-status CODES
                        Keep only results whose HTTP status is in the comma-separated list (e.g. "200,301"); DNS-only rows are dropped; cannot be combined with --exclude-status
   --exclude-ip IPS     Hide results with a resolved IP in the comma-separated IP/CIDR list (e.g. "203.0.113.0/24")
+  --include-ip IPS     Keep only results with a resolved IP in the comma-separated IP/CIDR list (e.g. "203.0.113.0/24"); DNS-only rows are dropped; cannot be combined with --exclude-ip
   --exclude-cname GLOB Hide results whose CNAME alias matches the glob (e.g. "*.cloudfront.net"); repeatable, applied after dedupe
   --exclude-title GLOB Hide results whose recorded HTML title matches the glob (e.g. "*parked*"); repeatable, applied after dedupe; requires --titles
   --max-results N      Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block
