@@ -31,6 +31,9 @@ from .results import (dedupe_results, sort_results, SORT_BY_CHOICES,
                       parse_wildcard_ips,
                       filter_excluded_cname_results,
                       filter_excluded_title_results)
+# Aliased: the main() parameter below is also named save_candidates,
+# so the bare name would be shadowed inside main().
+from .results import save_candidates as write_candidates_file
 from .takeover import takeover_hint
 from .utils import setup_logging, LOGO, console, RichHelpCommand
 import urllib3
@@ -468,13 +471,15 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record the HTML <title> of each live host in a new results column (one extra GET per live row).')
 @click.option('--input', 'input_file', default=None, type=click.Path(),
               help='Read candidate subdomains from a file (one per line) or stdin when the value is "-"; passive and brute-force phases are skipped, source label is "Input".')
+@click.option('--save-candidates', default=None, type=click.Path(),
+              help='Write the raw candidate list (one subdomain per line, sorted) to FILE after collection and before validation, so coverage can be debugged without re-running the scan.')
 @click.option('--https-only', is_flag=True,
               help='Probe HTTPS only during HTTP validation (never fall back to plain HTTP); a host answering only on HTTP is reported "No HTTP". Cannot be combined with --no-http.')
 @click.option('--check-cert', is_flag=True,
               help='Record days remaining until TLS certificate expiry for each HTTPS host (--check-cert); certs expiring within 30 days are flagged in the scan summary. Cannot be combined with --no-http.')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False, save_candidates=None):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -955,6 +960,19 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                 current_phase = None
 
         log.info(f"[bold green]✓[/bold green] Total unique subdomains: [bold white]{len(found_subdomains)}[/bold white]")
+
+        if save_candidates:
+            # Written before --resume and validation, so the file
+            # holds the raw collected coverage (passive + brute-force
+            # + --input) even if the scan is interrupted during
+            # validation. A bad path fails loudly here instead of
+            # silently skipping the dump after a full collection run.
+            try:
+                saved = write_candidates_file(save_candidates, found_subdomains)
+            except OSError as e:
+                console.print(f"[bold red]Error saving candidates:[/bold red] {e}")
+                sys.exit(2)
+            log.info(f"[bold green]✓[/bold green] Saved {saved} candidate(s) to [bold white]{save_candidates}[/bold white]")
 
         # --resume: hosts already validated in the earlier scan are not
         # re-probed. They leave the candidate set here and their prior

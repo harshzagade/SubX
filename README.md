@@ -54,6 +54,7 @@
   - `--input FILE` skips passive enumeration and brute-forcing entirely and validates only the subdomains listed in the file (one per line; `"-"` reads stdin) — ideal for re-validating a target list from another tool; source label in results is "Input"
   - `--https-only` probes HTTPS exclusively during HTTP validation, never falling back to plain HTTP — a host answering only on HTTP is reported "No HTTP"; ideal for TLS-strict pipelines
   - `--check-cert` records days remaining until TLS certificate expiry for each HTTPS host (a `cert_expires_days` field in the JSON output, null when unavailable) and flags certs expiring within 30 days in the scan summary; cannot be combined with `--no-http`
+  - `--save-candidates FILE` dumps the raw candidate list (one subdomain per line, sorted) to a file after collection and before validation — ideal for debugging wordlist/passive coverage without re-running the scan; an unwritable path fails fast with exit 2
 
 ---
 
@@ -299,6 +300,8 @@ enumeration control:
   --only-source NAME   Run only the named passive source(s) (crtsh, hackertarget, alienvault, urlscan; repeatable)
   --no-brute           Disable wordlist brute-forcing
   --input FILE         Validate only the subdomains listed in FILE (one per line; '-' reads stdin); passive and brute-force phases are skipped, source label is "Input"; cannot be combined with --wordlist
+  --save-candidates FILE
+                       Write the raw candidate list (one subdomain per line, sorted) to FILE after collection and before validation; an unwritable path fails fast with exit 2
   --exclude-sub GLOB   Skip brute-force candidates matching the glob (repeatable)
   --no-http            Skip HTTP/HTTPS service validation
   --only-live          Show only subdomains with a working HTTP service (hides DNS-only rows)

@@ -13,6 +13,7 @@ one clean, ordered list.
 
 import ipaddress
 import json
+from pathlib import Path
 
 from .filters import excluded_cname, excluded_title
 
@@ -291,6 +292,27 @@ def cap_results(results, max_results):
         return list(results), 0
     kept = list(results)[:max_results]
     return kept, len(results) - len(kept)
+
+
+def save_candidates(path, candidates):
+    """Write deduplicated, normalized candidates sorted one per line.
+
+    Used by ``--save-candidates``: the raw candidate set (passive +
+    brute-force + ``--input``) is dumped before validation, so
+    wordlist/passive coverage can be debugged without re-running the
+    scan. Names are normalized (lowercased, trailing dot stripped)
+    and deduplicated first so the output order is deterministic;
+    empty names are dropped. Returns how many names were written.
+    Raises ``OSError`` when the file cannot be written -- the caller
+    fails loudly instead of silently skipping the dump.
+    """
+    normalized = {
+        norm for item in candidates
+        if (norm := normalize_subdomain(item))
+    }
+    payload = "".join(f"{sub}\n" for sub in sorted(normalized))
+    Path(path).write_text(payload, encoding="utf-8")
+    return len(normalized)
 
 
 def count_statuses(results):
