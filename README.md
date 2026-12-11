@@ -314,6 +314,7 @@ enumeration control:
   --exclude-cname GLOB Hide results whose CNAME alias matches the glob (e.g. "*.cloudfront.net"); repeatable, applied after dedupe
   --exclude-title GLOB Hide results whose recorded HTML title matches the glob (e.g. "*parked*"); repeatable, applied after dedupe; requires --titles
   --max-results N      Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block
+  --max-candidates N   Cap the candidate list to the first N in sorted order before validation (e.g. "--max-candidates 100"); the cap is applied after passive + brute-force merge, before --save-candidates and validation, so the dump file and the validation phase both see the reduced set; ideal for a quick smoke scan of a huge target; the hidden count is logged and recorded in the JSON stats block
   --sort-by CHOICE     Sort output rows by subdomain name, HTTP status, or first resolved IP (name, status, or ip; default: name)
   --no-wildcard-check  Skip wildcard detection entirely (for targets already known to be non-wildcard)
   --wildcard-ips IPS   Use these comma-separated wildcard IPs for filtering (e.g. "203.0.113.7,198.51.100.42") instead of running the detection probes; cannot be combined with --no-wildcard-check

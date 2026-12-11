@@ -294,6 +294,39 @@ def cap_results(results, max_results):
     return kept, len(results) - len(kept)
 
 
+def cap_candidates(candidates, max_candidates):
+    """Keep at most ``max_candidates`` entries, in sorted (lexicographic) order.
+
+    Used by ``--max-candidates``: the raw candidate dict (subdomain ->
+    source label, collected from passive + brute-force + ``--input``) is
+    capped before the ``--save-candidates`` dump and before validation,
+    so a quick smoke scan of a huge target only validates the first N
+    names alphabetically. ``None`` means no cap: every candidate is kept
+    and nothing is hidden. When ``max_candidates >= len(candidates)``
+    all candidates are kept and hidden is 0.
+
+    Returns ``(capped_dict, hidden_count)``: ``capped_dict`` contains
+    the first ``N`` keys in sorted order, each with its original source
+    label preserved; the input dict is never mutated (a new dict is
+    always returned, even when no cap is applied, so callers can rely on
+    reference identity to detect the no-op case if needed but should not
+    depend on it).
+    """
+    if max_candidates is None or max_candidates >= len(candidates):
+        # No cap requested, or N is at least as large as the full set:
+        # return a fresh dict so the caller gets a consistent type, and
+        # report zero hidden so the log line is never emitted.
+        return dict(candidates), 0
+    # Sort keys lexicographically (case-insensitive via lowercased sort key
+    # would match the results-table order, but the spec says lexicographic,
+    # and subdomain keys are already lowercase from the enumerator, so plain
+    # sort() is correct here).
+    sorted_keys = sorted(candidates)[:max_candidates]
+    capped = {k: candidates[k] for k in sorted_keys}
+    hidden = len(candidates) - len(capped)
+    return capped, hidden
+
+
 def save_candidates(path, candidates):
     """Write deduplicated, normalized candidates sorted one per line.
 

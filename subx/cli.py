@@ -21,7 +21,8 @@ from .wordlist import (load_wordlist, load_words_from_lines,
                       load_input_lines, load_input_subdomains)
 from .results import (dedupe_results, sort_results, SORT_BY_CHOICES,
                       filter_live_results,
-                      count_statuses, cap_results, format_phase_timings,
+                      count_statuses, cap_results, cap_candidates,
+                      format_phase_timings,
                       is_live_status, normalize_subdomain,
                       load_resumed_results,
                       parse_exclude_statuses, filter_excluded_statuses,
@@ -61,7 +62,8 @@ def render_results(console, log, results, found_subdomains, validator,
                    include_status=None, max_results=None, phase_timings=None,
                    sort_by="name",
                    passive_source_counts=None,
-                   cert_expires_days=None):
+                   cert_expires_days=None,
+                   max_candidates=None, hidden_by_max_candidates=0):
     """Display the results table/summary and save the output file.
 
     Shared by the normal end-of-scan path and the KeyboardInterrupt
@@ -368,6 +370,8 @@ def render_results(console, log, results, found_subdomains, validator,
                             "sort_by": sort_by,
                             "max_results": max_results,
                             "hidden_by_max_results": hidden_by_max,
+                            "max_candidates": max_candidates,
+                            "hidden_by_max_candidates": hidden_by_max_candidates,
                         },
                     }
                     with open(output, 'w') as f:
@@ -457,6 +461,8 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Sort output rows by subdomain name, HTTP status, or first resolved IP (e.g. "--sort-by status" triages live hosts first; "--sort-by ip" groups hosts sharing an address).')
 @click.option('--max-results', type=click.IntRange(min=1), default=None,
               help='Cap the rendered rows after dedupe/sort (e.g. "--max-results 50"); extra rows are hidden and the hidden count is logged and recorded in the JSON stats block, so huge scans stay readable.')
+@click.option('--max-candidates', type=click.IntRange(min=1), default=None,
+              help='Cap the candidate list to the first N in sorted order before validation (e.g. "--max-candidates 100"); the cap is applied after passive + brute-force merge, before --save-candidates and validation, so the dump file and the validation phase both see the reduced set; ideal for a quick smoke scan of a huge target. The hidden count is logged and recorded in the JSON stats block.')
 @click.option('--no-wildcard-check', is_flag=True,
               help='Skip wildcard detection entirely (for targets already known to be non-wildcard).')
 @click.option('--wildcard-ips', default=None,
@@ -479,7 +485,7 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record days remaining until TLS certificate expiry for each HTTPS host (--check-cert); certs expiring within 30 days are flagged in the scan summary. Cannot be combined with --no-http.')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False, save_candidates=None):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False, save_candidates=None, max_candidates=None):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -733,6 +739,11 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
         log.info("[bold blue]i[/bold blue] HTTPS-only probing (--https-only): "
                  "HTTP fallback disabled; hosts answering only on plain HTTP are reported 'No HTTP'")
     found_subdomains = {}  # subdomain -> source
+    # hidden_by_max_candidates tracks how many candidates the
+    # --max-candidates cap removed (initialized here so the
+    # KeyboardInterrupt path can safely pass it to render_results even
+    # when the interrupt happened before the cap code ran inside the try).
+    hidden_by_max_candidates = 0
     # Validated rows, kept outside the try so a KeyboardInterrupt
     # still renders and saves what was found before the interrupt.
     results = []
@@ -961,6 +972,22 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
 
         log.info(f"[bold green]✓[/bold green] Total unique subdomains: [bold white]{len(found_subdomains)}[/bold white]")
 
+        # Candidate cap: applied immediately after enumeration so the
+        # --save-candidates dump and the validation phase both see the
+        # reduced set. The cap keeps the first N names in sorted
+        # (lexicographic) order and logs how many were hidden, so a
+        # quick smoke scan of a huge target is easy to invoke without
+        # touching the wordlist.
+        hidden_by_max_candidates = 0
+        if max_candidates is not None:
+            found_subdomains, hidden_by_max_candidates = cap_candidates(
+                found_subdomains, max_candidates)
+            if hidden_by_max_candidates:
+                log.info(
+                    f"[dim]--max-candidates: kept first {max_candidates} of "
+                    f"{max_candidates + hidden_by_max_candidates} candidate(s); "
+                    f"hid {hidden_by_max_candidates}.[/dim]")
+
         if save_candidates:
             # Written before --resume and validation, so the file
             # holds the raw collected coverage (passive + brute-force
@@ -1090,7 +1117,9 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        phase_timings=phase_timings,
                        sort_by=sort_by,
                        passive_source_counts=getattr(
-                           enumerator, "source_counts", {}))
+                           enumerator, "source_counts", {}),
+                       max_candidates=max_candidates,
+                       hidden_by_max_candidates=hidden_by_max_candidates)
 
     except KeyboardInterrupt:
         # A phase interrupted mid-flight still gets its time
@@ -1126,7 +1155,9 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                        phase_timings=phase_timings,
                        sort_by=sort_by,
                        passive_source_counts=getattr(
-                           enumerator, "source_counts", {}))
+                           enumerator, "source_counts", {}),
+                       max_candidates=max_candidates,
+                       hidden_by_max_candidates=hidden_by_max_candidates)
         sys.exit(130)
 
 
