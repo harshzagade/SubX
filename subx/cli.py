@@ -415,6 +415,10 @@ def render_results(console, log, results, found_subdomains, validator,
               help='DNS resolution timeout in seconds (applies to DNS lookups in all phases).')
 @click.option('--http-timeout', type=click.FloatRange(min=0.1), default=3.0, show_default=True,
               help='Timeout in seconds for each HTTP/HTTPS probe request during validation.')
+@click.option('--probe-path', default='/', show_default=True,
+              help='URL path appended to every HTTP/HTTPS probe (e.g. "/healthz") instead of the root "/"; '
+                   'the same path is used for title fetches (--titles) so the title comes from the probed page. '
+                   'Cannot be combined with --no-http.')
 @click.option('--dns-retries', type=click.IntRange(min=0), default=1, show_default=True,
               help='Retry attempts per DNS query after a timeout before a candidate is dropped.')
 @click.option('--http-retries', type=click.IntRange(min=0), default=1, show_default=True,
@@ -485,7 +489,7 @@ def render_results(console, log, results, found_subdomains, validator,
               help='Record days remaining until TLS certificate expiry for each HTTPS host (--check-cert); certs expiring within 30 days are flagged in the scan summary. Cannot be combined with --no-http.')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging.')
 @click.option('--quiet', '-q', is_flag=True, help='Suppress all output except results.')
-def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False, save_candidates=None, max_candidates=None):
+def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_retries, source_timeout, resolver, output, no_passive, no_brute, exclude_sub, no_http, only_live, verbose, quiet, exclude_status=None, exclude_ip=None, include_ip=None, no_wildcard_check=False, fetch_titles=False, doh=None, delay=0.0, resume=None, only_source=(), no_follow_redirects=False, user_agent=None, head_only=False, wildcard_ips=None, exclude_cname=(), exclude_title=(), include_status=None, dns_tcp=False, dns_port=53, max_results=None, sort_by="name", no_aaaa=False, input_file=None, https_only=False, check_cert=False, save_candidates=None, max_candidates=None, probe_path="/"):
     """SubX - Advanced Subdomain Finder."""
     log = setup_logging(verbose, quiet)
 
@@ -507,6 +511,10 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
 
     if check_cert and no_http:
         console.print("[bold red]--check-cert requires the HTTP check; remove --no-http.[/bold red]")
+        sys.exit(2)
+
+    if probe_path != "/" and no_http:
+        console.print("[bold red]--probe-path requires the HTTP check; remove --no-http.[/bold red]")
         sys.exit(2)
 
     if input_file and wordlist:
@@ -718,7 +726,8 @@ def main(domain, wordlist, threads, timeout, http_timeout, dns_retries, http_ret
                               no_aaaa=no_aaaa,
                               wildcard_ips=wildcard_ips,
                               https_only=https_only,
-                              check_cert=check_cert)
+                              check_cert=check_cert,
+                              probe_path=probe_path)
     except ValueError as e:
         console.print(f"[bold red]Invalid option:[/bold red] {e}")
         sys.exit(2)

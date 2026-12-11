@@ -285,6 +285,7 @@ scan settings:
   -t, --threads NUM     Number of concurrent threads (default: 10)
   --timeout SEC         DNS resolution timeout in seconds (default: 5.0)
   --http-timeout SEC    Timeout in seconds for each HTTP/HTTPS probe request (default: 3.0)
+  --probe-path PATH     URL path appended to every HTTP/HTTPS probe instead of the root "/" (default: /); title fetches (--titles) use the same path; cannot be combined with --no-http
   --dns-retries NUM     Retry attempts per DNS query after a timeout (default: 1)
   --http-retries NUM    Retry attempts per HTTP/HTTPS probe after a transient connection error or timeout (default: 1)
   --delay SEC           Pause in seconds between probes per worker thread, for stealthy scans against rate-limited targets (default: 0.0)

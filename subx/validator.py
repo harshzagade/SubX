@@ -127,7 +127,7 @@ class Validator:
                  doh_url=None, delay=None, follow_redirects=True,
                  user_agent=None, head_only=False, dns_tcp=False,
                  dns_port=None, no_aaaa=False, https_only=False,
-                 check_cert=False):
+                 check_cert=False, probe_path=None):
         self.wildcard_ips = wildcard_ips or set()
         if dns_timeout is None:
             dns_timeout = self.DEFAULT_DNS_TIMEOUT
@@ -289,6 +289,32 @@ class Validator:
         # The default (False) keeps the existing "HTTPS first, then HTTP"
         # fallback behaviour so cleartext-only services are still found.
         self.https_only = bool(https_only)
+        # Path appended to every probe URL (``--probe-path``). The
+        # default '/' probes the root page, matching the old behaviour.
+        # A custom path like '/healthz' or '/ping' lets the caller check
+        # an application health endpoint instead, without touching DNS
+        # resolution or any other logic. ``None`` is treated as '/' so
+        # callers can pass None to mean "use default". Stripped of
+        # surrounding whitespace; must be a non-empty string starting
+        # with '/' -- anything else fails fast here rather than silently
+        # probing a malformed URL mid-scan.
+        if probe_path is None:
+            probe_path = "/"
+        if not isinstance(probe_path, str):
+            raise ValueError(
+                f"probe_path must be a string starting with '/', "
+                f"got {probe_path!r}"
+            )
+        probe_path = probe_path.strip()
+        if not probe_path:
+            raise ValueError(
+                "probe_path must not be empty; use '/' for the root page"
+            )
+        if not probe_path.startswith("/"):
+            raise ValueError(
+                f"probe_path must start with '/', got {probe_path!r}"
+            )
+        self.probe_path = probe_path
         # How many candidates were dropped as wildcard false positives.
         # Incremented from worker threads, so updates are serialized.
         self.wildcard_filtered = 0
@@ -666,7 +692,13 @@ class Validator:
         protocols = ("https",) if self.https_only else ("https", "http")
         for protocol in protocols:
             try:
-                response = self._probe_http(f"{protocol}://{subdomain}")
+                # The default '/' probes the bare host URL (no trailing
+                # slash appended), preserving the pre-existing probe
+                # shape; only a custom path is appended.
+                url = f"{protocol}://{subdomain}"
+                if self.probe_path != "/":
+                    url += self.probe_path
+                response = self._probe_http(url)
             except requests.RequestException:
                 continue
             if 200 <= response.status_code < 400:
@@ -743,7 +775,13 @@ class Validator:
             protocols = ["https"] if self.https_only else ["https", "http"]
             for protocol in protocols:
                 try:
+                    # The default '/' probes the bare host URL (no
+                    # trailing slash appended), preserving the
+                    # pre-existing probe shape; only a custom path
+                    # is appended.
                     url = f"{protocol}://{subdomain}"
+                    if self.probe_path != "/":
+                        url += self.probe_path
                     # Use a short timeout to keep it fast
                     response = self._probe_http(url)
 
